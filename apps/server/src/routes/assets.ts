@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { ASSET_ROLES, parseSubtitles, UpdateAssetSchema, type AssetRole } from '@cutroom/shared';
 import { audit, HttpError, parse, requireAsset, requireProject, type AssetRow, type Ctx } from '../http';
@@ -50,6 +50,64 @@ async function looksLikeSubtitles(file: string, size: number): Promise<boolean> 
   }
 }
 
+/**
+ * Sends a stored object after the caller has authorised access. Local: streamed with Range support.
+ * S3: small objects are proxied; media is a 302 to a short-lived signed URL (Range handled by S3).
+ */
+export async function serveStored(ctx: Ctx, reply: FastifyReply, key: string, type: string, o: { small?: boolean; downloadName?: string } = {}) {
+  const downloadName = o.downloadName?.replace(/[^\w.\- ]/g, '_');
+  reply.header('Cache-Control', 'private, max-age=600');
+  if (ctx.storage.signedUrl && !o.small) {
+    if (!(await ctx.storage.exists(key))) throw new HttpError(404, 'File not found', 'not_found');
+    return reply.redirect(await ctx.storage.signedUrl(key, { contentType: type, downloadName }), 302);
+  }
+  reply.header('Content-Type', type);
+  if (downloadName) reply.header('Content-Disposition', `attachment; filename="${downloadName}"`);
+  if (ctx.storage.kind === 's3') return reply.send(await ctx.storage.read(key));
+  return reply.sendFile(key, ctx.storage.root, { contentType: false });
+}
+
+export const cleanName =(name: string) => (name || 'upload').replace(/[\u0000-\u001f\\/]/g, '_').slice(0, 200);
+
+/**
+ * Validates a fully received temp file by content, dedupes, stores it and creates the asset row.
+ * Shared by multipart and resumable uploads. The caller owns deleting `tmp` if it still exists.
+ */
+export async function ingestFile(
+  ctx: Ctx, projectId: string, userId: string, tmp: string, displayName: string, size: number, sha: string, role: AssetRole | null,
+): Promise<object> {
+  if (size === 0) throw new HttpError(400, 'Empty file', 'validation');
+  const [dupe] = await ctx.db.query<{ id: string; name: string }>('SELECT id, name FROM assets WHERE project_id=$1 AND sha256=$2 AND deleted_at IS NULL', [projectId, sha]);
+  if (dupe) return { name: displayName, duplicateOf: dupe.id, error: `Duplicate of "${dupe.name}"` };
+  let kind: AssetRow['kind'];
+  let mime: string;
+  let ext: string;
+  let metadata: object;
+  if (await looksLikeSubtitles(tmp, size)) {
+    const cues = parseSubtitles(await fsp.readFile(tmp, 'utf8'));
+    kind = 'subtitle'; mime = 'text/plain'; ext = 'srt';
+    metadata = { cues: cues.length, duration: cues[cues.length - 1]!.end };
+  } else {
+    const meta = classify(await probe(ctx.cfg, tmp)); // throws for unsupported/corrupt content
+    kind = meta.kind; mime = meta.mime; ext = meta.ext; metadata = meta;
+  }
+  const id = crypto.randomUUID();
+  const key = assetKey(projectId, id, `original.${ext}`);
+  await ctx.storage.putFile(key, tmp);
+  const assetRole = role ?? defaultRole(kind, displayName, !!(metadata as { hasAudio?: boolean }).hasAudio);
+  const [row] = await ctx.db.query<AssetRow>(
+    `INSERT INTO assets(id, project_id, kind, role, name, original_name, storage_key, size, sha256, mime, status, metadata)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [id, projectId, kind, assetRole, displayName.replace(/\.[^.]+$/, ''), displayName, key, size, sha, mime,
+      kind === 'subtitle' ? 'ready' : 'processing', JSON.stringify(metadata)],
+  );
+  if (kind !== 'subtitle') await enqueue(ctx, 'probe', { projectId, assetId: id, dedupeKey: `probe:${id}` });
+  await audit(ctx, userId, projectId, 'asset.upload', { assetId: id, kind, size });
+  await ctx.db.query('UPDATE projects SET updated_at=now() WHERE id=$1', [projectId]);
+  const { storage_key: _k, sha256: _s, ...safe } = row!;
+  return safe;
+}
+
 export function registerAssetRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get('/api/projects/:id/assets', async (req) => {
     const p = await requireProject(ctx, req, (req.params as { id: string }).id, 'read');
@@ -81,45 +139,13 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: Ctx) {
         continue;
       }
       // Never use the client filename for paths; it is kept only as display metadata.
-      const displayName = (part.filename || 'upload').replace(/[\u0000-\u001f\\/]/g, '_').slice(0, 200);
+      const displayName = cleanName(part.filename);
       const tmp = path.join(ctx.cfg.tmpDir, `${crypto.randomUUID()}.upload`);
       const h = hasher();
       try {
         await pipeline(part.file, h.t, fs.createWriteStream(tmp, { flags: 'wx' }));
         if (part.file.truncated) throw new HttpError(413, `File exceeds ${Math.round(ctx.cfg.maxUploadBytes / 1048576)} MB limit`, 'too_large');
-        if (h.size() === 0) throw new HttpError(400, 'Empty file', 'validation');
-        const sha = h.digest();
-        const [dupe] = await ctx.db.query<{ id: string; name: string }>('SELECT id, name FROM assets WHERE project_id=$1 AND sha256=$2 AND deleted_at IS NULL', [p.id, sha]);
-        if (dupe) {
-          results.push({ name: displayName, duplicateOf: dupe.id, error: `Duplicate of "${dupe.name}"` });
-          continue;
-        }
-        let kind: AssetRow['kind'];
-        let mime: string;
-        let ext: string;
-        let metadata: object;
-        if (await looksLikeSubtitles(tmp, h.size())) {
-          const cues = parseSubtitles(await fsp.readFile(tmp, 'utf8'));
-          kind = 'subtitle'; mime = 'text/plain'; ext = 'srt';
-          metadata = { cues: cues.length, duration: cues[cues.length - 1]!.end };
-        } else {
-          const meta = classify(await probe(ctx.cfg, tmp)); // throws for unsupported/corrupt content
-          kind = meta.kind; mime = meta.mime; ext = meta.ext; metadata = meta;
-        }
-        const id = crypto.randomUUID();
-        const key = assetKey(p.id, id, `original.${ext}`);
-        await ctx.storage.putFile(key, tmp);
-        const assetRole = role ?? defaultRole(kind, displayName, !!(metadata as { hasAudio?: boolean }).hasAudio);
-        const [row] = await ctx.db.query<AssetRow>(
-          `INSERT INTO assets(id, project_id, kind, role, name, original_name, storage_key, size, sha256, mime, status, metadata)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-          [id, p.id, kind, assetRole, displayName.replace(/\.[^.]+$/, ''), displayName, key, h.size(), sha, mime,
-            kind === 'subtitle' ? 'ready' : 'processing', JSON.stringify(metadata)],
-        );
-        if (kind !== 'subtitle') await enqueue(ctx, 'probe', { projectId: p.id, assetId: id, dedupeKey: `probe:${id}` });
-        await audit(ctx, req.user!.id, p.id, 'asset.upload', { assetId: id, kind, size: h.size() });
-        const { storage_key: _k, sha256: _s, ...safe } = row!;
-        results.push(safe);
+        results.push(await ingestFile(ctx, p.id, req.user!.id, tmp, displayName, h.size(), h.digest(), role));
       } catch (e) {
         part.file.resume();
         results.push({ name: displayName, error: e instanceof Error ? e.message : 'Upload failed' });
@@ -184,10 +210,7 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: Ctx) {
       type = { thumb: 'image/jpeg', proxy: 'video/mp4', waveform: 'application/json' }[variant];
       if (!(await ctx.storage.exists(key))) throw new HttpError(404, `No ${variant} available`, 'not_found');
     }
-    reply.header('Cache-Control', 'private, max-age=3600');
-    reply.header('Content-Type', type);
-    if (download) reply.header('Content-Disposition', `attachment; filename="${asset.original_name.replace(/[^\w.\- ]/g, '_')}"`);
-    return reply.sendFile(path.relative(ctx.storage.root, ctx.storage.pathFor(key)), ctx.storage.root, { contentType: false });
+    return serveStored(ctx, reply, key, type, { small: variant === 'thumb' || variant === 'waveform', downloadName: download ? asset.original_name : undefined });
   });
 
   // ----- analysis & transcripts -----
@@ -215,7 +238,7 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: Ctx) {
     if (body.subtitleAssetId) {
       const { asset: sub } = await requireAsset(ctx, req, body.subtitleAssetId, 'read');
       if (sub.kind !== 'subtitle') throw new HttpError(400, 'Not a subtitle asset', 'validation');
-      text = await fsp.readFile(ctx.storage.pathFor(sub.storage_key), 'utf8');
+      text = await fsp.readFile(await ctx.storage.ensureLocal(sub.storage_key), 'utf8');
     }
     if (!text) throw new HttpError(400, 'Provide subtitles or subtitleAssetId', 'validation');
     let cues;

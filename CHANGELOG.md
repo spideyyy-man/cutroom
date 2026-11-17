@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — 2026-11-18
+- Resumable chunked uploads for files > 32 MB (survive network errors and page reloads); shared `ingestFile` validation path.
+- S3-compatible storage (`STORAGE=s3`): bucket storage with local processing cache, signed media/download URLs, multipart uploads, cache eviction.
+- Team page: email-bound invite links, editor/viewer roles, role changes, removal, leaving; shared-project badge; workspace choice for new projects.
+- Fix: invited editors' new projects were created in the inviter's workspace.
+- Tests: resumable uploads, teams, S3 adapter, real process-kill crash recovery, opt-in 1.1 GB uploads, committed Playwright journey (incl. timeline drag/trim/split/undo).
+
 ## 0.1.0 — 2026-11-18
 - Shared editing engine: frame-based timeline model, pure edit ops (add/move/trim/split/remove/snap/rescale), captions (segmentation, SRT/VTT).
 - API: auth, workspaces, projects, versions, secure uploads, Postgres job queue, ffmpeg analysis, onset-correlation audio sync, rough cut, B-roll ranking, caption generation, QC, render/export with output validation.

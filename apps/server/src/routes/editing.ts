@@ -10,6 +10,7 @@ import { enqueue } from '../jobs';
 import { buildRoughCut, captionClips, keepRanges, longShotMoments, proposeBroll, proposeCuts, timelineWords, type Moment, type TranscriptSeg } from '../editing';
 import { loadTimeline, saveTimeline } from './projects';
 import { projectQc } from '../qc';
+import { serveStored } from './assets';
 import type { Providers } from '../providers';
 
 type P = { id: string };
@@ -299,12 +300,8 @@ export function registerEditingRoutes(app: FastifyInstance, ctx: Ctx, providers:
     const p = await requireProject(ctx, req, e.project_id, 'read');
     if (e.status !== 'succeeded' || !e.storage_key) throw new HttpError(409, 'Export is not ready', 'not_ready');
     const download = (req.query as { download?: string }).download;
-    reply.header('Content-Type', 'video/mp4');
-    if (download) {
-      const name = p.name.replace(/[^\w\- ]/g, '_').slice(0, 80) || 'export';
-      reply.header('Content-Disposition', `attachment; filename="${name}.mp4"`);
-      await audit(ctx, req.user!.id, p.id, 'export.download', { exportId: eid });
-    }
-    return reply.sendFile(e.storage_key, ctx.storage.root, { contentType: false });
+    if (download) await audit(ctx, req.user!.id, p.id, 'export.download', { exportId: eid });
+    const name = `${p.name.replace(/[^\w\- ]/g, '_').slice(0, 80) || 'export'}.mp4`;
+    return serveStored(ctx, reply, e.storage_key, 'video/mp4', { downloadName: download ? name : undefined });
   });
 }

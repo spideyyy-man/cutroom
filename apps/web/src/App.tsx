@@ -8,6 +8,7 @@ import { AuthPage } from './pages/Auth';
 import { Dashboard } from './pages/Dashboard';
 import { NewProject } from './pages/NewProject';
 import { Workspace } from './pages/Workspace';
+import { InvitePage, TeamPage } from './pages/Team';
 
 export interface Me { id: string; email: string; brand: string }
 
@@ -67,6 +68,8 @@ export function App() {
           <>
             <Route path="/" element={<Dashboard />} />
             <Route path="/new" element={<NewProject />} />
+            <Route path="/team" element={<TeamPage />} />
+            <Route path="/invite/:token" element={<InvitePage />} />
             <Route path="/p/:projectId/*" element={<Workspace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </>

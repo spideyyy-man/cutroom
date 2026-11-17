@@ -5,7 +5,8 @@
 ## Requirements
 - Node 22+, ffmpeg/ffprobe 6+ (with libass + libx264) on API and worker hosts.
 - PostgreSQL 14+ (`DATABASE_URL`). PGlite is refused in production.
-- Persistent disk shared by API and worker (local storage adapter), or an S3 adapter (not yet written).
+- Storage: either a persistent disk shared by API and workers (`STORAGE=local`), or an S3-compatible bucket (`STORAGE=s3`) — then each host only needs scratch disk for its cache. Bucket must be private; the app hands out signed URLs.
+- With several API instances, route `/api/uploads/*` with sticky sessions (the per-upload chunk lock is in-process).
 - HTTPS termination in front of the API (cookies are `Secure` in production).
 
 ## Environment variables
@@ -23,6 +24,12 @@
 | `WORKER_CONCURRENCY` | no | 2 | parallel jobs per worker |
 | `JOB_TIMEOUT_MIN` | no | 60 | per-job hard timeout |
 | `FFMPEG_PATH`, `FFPROBE_PATH`, `FFMPEG_THREADS` | no | ffmpeg, ffprobe, 0 | media tools |
+| `STORAGE` | no | local | `s3` stores media in an S3-compatible bucket (AWS S3, Cloudflare R2, MinIO…); `DATA_DIR/storage` becomes a local cache |
+| `S3_BUCKET`, `S3_REGION` | with s3 | —, auto | bucket and region (`auto` for R2) |
+| `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` | with non-AWS s3 | —, false | custom endpoint (R2/MinIO); path-style for MinIO |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | with s3 | — | credentials (or the standard AWS credential chain) |
+| `SIGNED_URL_TTL_SEC` | no | 900 | lifetime of direct media/download URLs |
+| `STORAGE_CACHE_DAYS` | no | 3 | S3 mode: local cached copies unused this long are evicted |
 | `OPENAI_API_KEY` | optional | — | enables Whisper transcription |
 | `WHISPER_PYTHON`, `WHISPER_MODEL` | optional | —, base | local faster-whisper instead of OpenAI |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | optional | —, claude-sonnet-5-5 | enables shot descriptions |

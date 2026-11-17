@@ -50,8 +50,21 @@ upload → content validation (ffprobe / subtitle parse) → `probe` job (metada
 → synchronous, cheap edit operations (rough cut propose/apply, B-roll propose/apply, caption generation) → `render` job (preview or export)
 → post-render validation (decode, duration, resolution, audio, unexpected black, frozen, clipping).
 
+## Storage
+
+`Storage` (storage.ts) has two adapters behind one interface. Media tools always work on local files:
+`ensureLocal(key)` returns a local path (S3: downloads into the cache once, de-duplicating concurrent requests), `putFile(key, tmp)` commits a finished file (S3: multipart-capable upload via lib-storage, then keeps the cached copy).
+Serving: local files stream with Range support; in S3 mode media redirects to a presigned URL and small files (thumbnails, waveforms) are proxied.
+
+## Uploads
+
+Small files: one multipart request. Files > 32 MB (client side): resumable sessions — `POST /api/projects/:id/uploads` → `PUT /api/uploads/:id?offset=N` (raw chunks, server file length is the offset authority, 409 tells the client where to resume) → `POST …/complete`, which runs the same `ingestFile` validation/dedupe path. The browser remembers the session per file, so a reload resumes.
+
+## Teams
+
+Workspaces have members with owner/editor/viewer roles (`workspace_members`). Owners create single-use invite links (`workspace_invites`, hashed tokens, bound to an email, 7-day expiry). Access to every project resource is resolved through membership, so removing a member revokes access immediately.
+
 ## Extending
 
-- **S3 storage**: implement `Storage` (`pathFor` must return a local path; download to a worker scratch dir, or switch media tools to signed URLs with `-protocol_whitelist https`).
 - **New AI provider**: add an adapter in `providers.ts`; results must set `source: 'real'` and `provider`.
 - **Desktop companion**: the engine (`packages/shared`, `render/plan.ts`, `media/*`) has no HTTP dependency and can run locally.

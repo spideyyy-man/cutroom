@@ -40,6 +40,11 @@ export const renderHandler: Handler = async (jc) => {
   if (settings.preview) [width, height] = [Math.round((width * 540) / height / 2) * 2, 540];
   const fps = settings.fps ?? tl.fps;
   const assets = await renderAssets(jc, jc.job.project_id);
+  // ffmpeg reads relative keys from the storage root; make sure every used file is there (S3: download to cache).
+  for (const id of new Set(tl.tracks.flatMap((t) => t.clips.map((c) => c.assetId)))) {
+    const a = id ? assets.get(id) : undefined;
+    if (a) await jc.storage.ensureLocal(a.path);
+  }
   const workRel = `_render/${jc.job.id}-${crypto.randomBytes(3).toString('hex')}`;
   const workAbs = jc.storage.pathFor(workRel);
   await fsp.mkdir(workAbs, { recursive: true });

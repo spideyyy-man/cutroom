@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { Archive, ArchiveRestore, Copy, Film, LogOut, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Copy, Film, LogOut, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2, Users } from 'lucide-react';
 import { api, fileUrl, type Project } from '../api';
 import { useLogout, useMe } from '../App';
 import { toast } from '../store';
@@ -19,7 +19,8 @@ export function TopBar({ children }: { children?: React.ReactNode }) {
         {me.data?.brand ?? 'Cutroom'}
       </Link>
       <div className="flex-1 flex items-center gap-3 min-w-0">{children}</div>
-      <span className="text-faint text-[12px] hidden sm:block truncate max-w-48">{me.data?.email}</span>
+      <Link to="/team" className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-md)] text-dim hover:text-fg hover:bg-hover font-medium text-[12px]"><Users size={14} />Team</Link>
+      <span className="text-faint text-[12px] hidden md:block truncate max-w-48">{me.data?.email}</span>
       <Button variant="ghost" size="sm" onClick={() => void logout()}><LogOut size={14} />Sign out</Button>
     </header>
   );
@@ -111,6 +112,7 @@ export function Dashboard() {
                           <div className="flex items-center gap-2 mt-1 text-[12px] text-dim">
                             <span>{st.label}</span><span aria-hidden>·</span><span>{p.asset_count ?? 0} files</span><span aria-hidden>·</span><span>{fmtAgo(p.updated_at)}</span>
                             {!!p.active_jobs && <Badge tone="accent">{p.active_jobs} running</Badge>}
+                            {p.shared_by && <Badge tone="info" title={`Shared by ${p.shared_by} · you are ${p.role}`}>Shared{p.role === 'viewer' ? ' · view only' : ''}</Badge>}
                           </div>
                           <div className="h-0.5 bg-line mt-2.5 rounded" aria-label={`Progress: ${st.label}`}><div className="h-full bg-accent/70 rounded" style={{ width: `${st.progress * 100}%` }} /></div>
                         </div>

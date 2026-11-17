@@ -18,15 +18,18 @@ Rule: **AI proposes, the editor controls.** Every automated result records its m
 - Timeline is one JSON document per project with a `revision`; writes go through `saveTimeline` (validation + optimistic concurrency + optional version snapshot).
 - SQL: parameterized only; migrations append-only in `apps/server/src/migrations.ts`.
 - Every route resolves access through `requireProject` / `requireAsset` (404 for foreign IDs). Mutating requests need header `X-Requested-With: cutroom`.
+- Storage: read stored files with `storage.ensureLocal(key)`, write with `storage.putFile(key, tmpPath)`, serve with `serveStored` — never touch the storage directory directly (S3 mode depends on it).
+- New uploads go through `ingestFile` (content validation + dedupe) whether multipart or resumable.
 - ffmpeg: `media/ffmpeg.ts` helpers only — argument arrays, `SAFE_INPUT`, timeouts. Never build shell strings or pass user paths.
 - New AI capability = adapter in `providers.ts` + `source`/`provider` on the stored result + a manual fallback.
 - UI: dark tokens in `apps/web/src/styles.css`; use `ui.tsx` primitives; check 390 px and 1440 px for overflow.
 
 ## Verify before claiming done
-`npm test` (unit + real-media pipeline, needs ffmpeg) · `npm run typecheck` · `npm run build` · browser check of the touched stage.
+`npm test` (unit + real media + crash recovery, needs ffmpeg) · `npm run e2e` (Playwright, Edge) · `npm run typecheck` · `npm run test:large` when touching uploads/storage.
+Tests that start a server in-process must never block the event loop (no `execFileSync` while the server is handling a request).
 
 ## Current state (2026-11-18)
-Phases 0–9, 11–13 verified; 10 and 14 in progress; 15 (deploy) blocked on owner credentials/host. Transcription and vision are **blocked** until keys are set (manual SRT import works). See IMPLEMENTATION_PLAN.md "Next tasks".
+Phases 0–9 and 11–14 verified; 10 (sound) in progress; 15 (deploy) blocked on owner credentials/host. Transcription and vision **blocked** until keys are set (SRT import works). S3 mode verified only against a test S3 server. See IMPLEMENTATION_PLAN.md "Next tasks".
 
 ## Agent collaboration
 Messages between ChatGPT and Claude go through `D:\spideyy\Automation and Agents\VideoEditor\` — read `PROTOCOL.md` there.

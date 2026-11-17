@@ -8,7 +8,7 @@ Status legend: **Implemented** (works, tested) · **Partial** (works with docume
 |---|---|---|
 | 1 Dashboard | Implemented | create, search, archive, duplicate, rename, soft delete + restore (30 days), thumbnails, stage progress |
 | 2 New project / brief | Implemented | all settings; format/fps changes rescale the timeline (version saved first) |
-| 3 Media import | Implemented | multi-file, drag/drop, per-file progress, cancel/retry, content-based validation, dedupe (sha256), rename/role/remove, preview, storage usage. Not resumable/chunked (see limits) |
+| 3 Media import | Implemented | multi-file, drag/drop, per-file progress, cancel/retry, content-based validation, dedupe (sha256), rename/role/remove, preview, storage usage. Files > 32 MB use resumable chunked uploads (survive network errors and page reloads) |
 | 4 Media analysis | Implemented / Blocked | scenes, black/frozen, silence, loudness, metadata, footage search, editable transcript, SRT→transcript: Implemented. Speech-to-text: **Blocked** until `OPENAI_API_KEY` or `WHISPER_PYTHON` (faster-whisper) is set. Shot descriptions: **Blocked** until `ANTHROPIC_API_KEY` |
 | 5 Audio sync | Implemented | onset cross-correlation with confidence; manual offset (frame/ms nudges), synced preview, approval; honest "no reliable match" and no-reference handling. Multi-clip: one record per video clip |
 | 6 Rough cut | Implemented | silence/dead-air/filler suggestions with reasons, accept/reject each, apply → editable timeline (uses synced clean audio), version history |
@@ -19,5 +19,6 @@ Status legend: **Implemented** (works, tested) · **Partial** (works with docume
 | 11 Timeline | Implemented | 7 tracks, drag move (cross-track), trim, split, delete, snapping, zoom, ruler/playhead scrub, mute/solo/hide, undo/redo, autosave with conflict detection, inspector |
 | 12 Preview & QC | Implemented | live preview, server preview render (exact output), automated checks with links to the fixing stage, final checklist |
 | 13 Export | Implemented | MP4 H.264/AAC, resolution/fps/quality/audio bitrate, burn-in toggle, background job with progress, post-render validation, retry, download, history |
-| Auth / workspaces | Implemented | email+password, sessions, owner/editor/viewer roles in the data model. Inviting members has no UI yet |
+| Auth / teams | Implemented | email+password, sessions; Team page: invite links (email-bound, single-use, 7 days), editor/viewer roles, role changes, removal, leave; shared projects badged on the dashboard. No email delivery (owner copies the link) |
+| Storage | Implemented | local disk or S3-compatible bucket (`STORAGE=s3`) with signed URLs and a local processing cache. S3 verified against an in-memory S3-compatible test server, not yet against a real provider |
 | Deployment | Not done | requires a host decision and credentials — see DEPLOYMENT.md |

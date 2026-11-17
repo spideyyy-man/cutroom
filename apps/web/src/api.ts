@@ -53,6 +53,68 @@ export function uploadFile(projectId: string, file: File, onProgress: (f: number
   });
 }
 
+/** Files above this go through the resumable chunked API. */
+export const RESUMABLE_THRESHOLD = 32 * 1024 * 1024;
+
+function putChunk(uploadId: string, offset: number, blob: Blob, onProgress: (loaded: number) => void, signal?: AbortSignal): Promise<{ status: number; body: any }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', `/api/uploads/${uploadId}?offset=${offset}`);
+    xhr.setRequestHeader('x-requested-with', 'cutroom');
+    xhr.setRequestHeader('content-type', 'application/octet-stream');
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.onload = () => { let body: any = null; try { body = JSON.parse(xhr.responseText); } catch { /* non-JSON error */ } resolve({ status: xhr.status, body }); };
+    xhr.onerror = () => reject(new ApiError(0, 'Network error during upload', 'network'));
+    xhr.onabort = () => reject(new ApiError(0, 'Upload cancelled', 'aborted'));
+    signal?.addEventListener('abort', () => xhr.abort());
+    xhr.send(blob);
+  });
+}
+
+/**
+ * Resumable upload: the server owns the byte offset. Network failures retry from the server's offset,
+ * and a page reload resumes the same session (id remembered per file in localStorage).
+ */
+export async function uploadResumable(projectId: string, file: File, onProgress: (f: number) => void, signal?: AbortSignal): Promise<UploadResult> {
+  const memo = `cutroom.upload.${projectId}.${file.name}.${file.size}.${file.lastModified}`;
+  const remember = (v: string | null) => { try { v ? localStorage.setItem(memo, v) : localStorage.removeItem(memo); } catch { /* storage unavailable: no resume after reload */ } };
+  let id: string | null = null;
+  try { id = localStorage.getItem(memo); } catch { /* ignore */ }
+  let offset = 0;
+  let chunk = 8 * 1024 * 1024;
+  if (id) {
+    const s = await api.get<{ status: string; received: number; chunkSize: number }>(`/api/uploads/${id}`).catch(() => null);
+    if (s?.status === 'open') { offset = s.received; chunk = s.chunkSize; } else id = null;
+  }
+  if (!id) {
+    const s = await api.post<{ id: string; chunkSize: number }>(`/api/projects/${projectId}/uploads`, { name: file.name, size: file.size });
+    id = s.id;
+    chunk = s.chunkSize;
+    remember(id);
+  }
+  let failures = 0;
+  while (offset < file.size) {
+    if (signal?.aborted) throw new ApiError(0, 'Upload cancelled', 'aborted');
+    try {
+      const end = Math.min(file.size, offset + chunk);
+      const r = await putChunk(id, offset, file.slice(offset, end), (l) => onProgress((offset + l) / file.size), signal);
+      if (r.status === 200) { offset = r.body.received; failures = 0; continue; }
+      if (r.status === 409 && r.body?.code === 'offset_mismatch') { offset = (await api.get<{ received: number }>(`/api/uploads/${id}`)).received; continue; }
+      throw new ApiError(r.status, r.body?.error ?? 'Upload failed', r.body?.code ?? 'error');
+    } catch (e) {
+      if (e instanceof ApiError && (e.code === 'aborted' || (e.status >= 400 && e.status < 500))) throw e;
+      if (++failures > 5) throw e;
+      await new Promise((res) => setTimeout(res, 1000 * 2 ** failures));
+      offset = (await api.get<{ received: number }>(`/api/uploads/${id}`)).received; // resume where the server is
+    }
+  }
+  onProgress(1);
+  const res = await fetch(`/api/uploads/${id}/complete`, { method: 'POST', headers: { 'x-requested-with': 'cutroom' } });
+  remember(null);
+  const body = await res.json().catch(() => ({}));
+  return body.result ?? { name: file.name, error: body.error ?? 'Upload failed' };
+}
+
 // ---------- response types ----------
 
 export interface Project {
@@ -67,7 +129,10 @@ export interface Project {
   asset_count?: number;
   active_jobs?: number;
   role?: 'owner' | 'editor' | 'viewer';
+  shared_by?: string | null;
 }
+
+export interface Workspace { id: string; name: string; role: 'owner' | 'editor' | 'viewer'; owner_email: string; own: boolean; member_count: number }
 
 export interface MediaMeta {
   kind?: string; duration?: number; width?: number; height?: number; fps?: number; videoCodec?: string; audioCodec?: string;

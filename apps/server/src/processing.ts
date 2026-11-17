@@ -38,13 +38,16 @@ async function saveResult(jc: JobContext, assetId: string, kind: string, method:
 /** Post-upload: authoritative metadata, thumbnail, browser proxy, waveform. Then queues analysis. */
 const probeHandler: Handler = async (jc) => {
   const a = await loadAsset(jc);
-  const file = jc.storage.pathFor(a.storage_key);
+  const file = await jc.storage.ensureLocal(a.storage_key);
   const meta = classify(await probe(jc.cfg, file, jc.signal));
   await jc.progress(0.1);
-  const thumbPath = jc.storage.pathFor(sibling(a.storage_key, 'thumb.jpg'));
+  // Derived files are written to a temp dir, then committed to storage (uploads them in S3 mode).
+  await withTmp(jc, async (dir) => {
   if (meta.hasVideo) {
     const at = meta.kind === 'image' ? [] : ['-ss', String(Math.min(meta.duration * 0.1, 5))];
+    const thumbPath = path.join(dir, 'thumb.jpg');
     await ffmpeg(jc.cfg, [...at, ...SAFE_INPUT, '-i', file, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', thumbPath], { signal: jc.signal, timeoutMs: 120_000 });
+    await jc.storage.putFile(sibling(a.storage_key, 'thumb.jpg'), thumbPath);
   }
   await jc.progress(0.25);
   // Browser-safe proxy when the original isn't H.264/VP9/AV1 in MP4/WebM, or is larger than 1080p.
@@ -53,7 +56,7 @@ const probeHandler: Handler = async (jc) => {
       (meta.height ?? 0) <= 1080 && (!meta.hasAudio || ['aac', 'mp3', 'opus', 'vorbis'].includes(meta.audioCodec ?? ''));
     if (!playable) {
       await jc.log('Creating 540p browser proxy');
-      const out = jc.storage.pathFor(sibling(a.storage_key, 'proxy.mp4'));
+      const out = path.join(dir, 'proxy.mp4');
       await ffmpeg(jc.cfg, [...SAFE_INPUT, '-i', file, '-progress', 'pipe:1', '-vf', 'scale=-2:540', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28',
         '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], {
         signal: jc.signal, timeoutMs: jc.job.timeout_ms,
@@ -62,12 +65,16 @@ const probeHandler: Handler = async (jc) => {
           if (m && meta.duration) void jc.progress(0.25 + 0.55 * Math.min(1, Number(m[1]) / 1e6 / meta.duration));
         },
       });
+      await jc.storage.putFile(sibling(a.storage_key, 'proxy.mp4'), out);
     }
   }
   if (meta.hasAudio && meta.duration > 0) {
     const wf = await waveformPeaks(jc.cfg, file, meta.duration, jc.signal);
-    await fsp.writeFile(jc.storage.pathFor(sibling(a.storage_key, 'waveform.json')), JSON.stringify(wf));
+    const wfPath = path.join(dir, 'waveform.json');
+    await fsp.writeFile(wfPath, JSON.stringify(wf));
+    await jc.storage.putFile(sibling(a.storage_key, 'waveform.json'), wfPath);
   }
+  });
   await jc.db.query(`UPDATE assets SET status='ready', metadata=$2, error=NULL, updated_at=now() WHERE id=$1`, [a.id, JSON.stringify(meta)]);
   if (meta.hasVideo)
     await jc.db.query('UPDATE projects SET thumbnail_asset_id=$2 WHERE id=$1 AND thumbnail_asset_id IS NULL', [a.project_id, a.id]);
@@ -79,7 +86,7 @@ const probeHandler: Handler = async (jc) => {
 export const analyzeHandler = (providers: Providers): Handler => async (jc) => {
   const a = await loadAsset(jc);
   if (a.status !== 'ready') throw new Error('Asset is still processing');
-  const file = jc.storage.pathFor(a.storage_key);
+  const file = await jc.storage.ensureLocal(a.storage_key);
   const m = a.metadata as { hasVideo: boolean; hasAudio: boolean; duration: number };
   const sceneThreshold = Number(jc.job.payload.sceneThreshold ?? 0.3);
   const noiseDb = Number(jc.job.payload.noiseDb ?? -35);
@@ -138,7 +145,8 @@ export const transcribeHandler = (providers: Providers): Handler => async (jc) =
   if (!providers.transcription) throw new PermanentError(providers.status.transcription.reason);
   const t = providers.transcription;
   await jc.log(`Transcribing with ${t.name}`);
-  const result = await withTmp(jc, (dir) => t.transcribe(jc.storage.pathFor(a.storage_key), String(jc.job.payload.language ?? ''), jc.signal, dir));
+  const src = await jc.storage.ensureLocal(a.storage_key);
+  const result = await withTmp(jc, (dir) => t.transcribe(src, String(jc.job.payload.language ?? ''), jc.signal, dir));
   const text = result.segments.map((s) => s.text).join(' ');
   await jc.db.query(
     `INSERT INTO transcripts(asset_id, provider, source, language, text, segments) VALUES ($1,$2,'real',$3,$4,$5)
@@ -168,8 +176,8 @@ const syncHandler: Handler = async (jc) => {
   // Analyse the first 5 minutes plus the allowed offset of each file.
   const window = 300 + maxOffsetSec;
   const rate = 8000;
-  const [pv, pa] = await Promise.all([decodePcm(jc.cfg, jc.storage.pathFor(video.storage_key), rate, window, jc.signal),
-    decodePcm(jc.cfg, jc.storage.pathFor(audio.storage_key), rate, window, jc.signal)]);
+  const [pv, pa] = await Promise.all([decodePcm(jc.cfg, await jc.storage.ensureLocal(video.storage_key), rate, window, jc.signal),
+    decodePcm(jc.cfg, await jc.storage.ensureLocal(audio.storage_key), rate, window, jc.signal)]);
   await jc.progress(0.5);
   const res = align(onsetEnvelope(pv, rate, 1000), onsetEnvelope(pa, rate, 1000), 1000, maxOffsetSec);
   const detail = {

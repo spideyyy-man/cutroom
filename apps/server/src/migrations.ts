@@ -202,4 +202,35 @@ CREATE TABLE audit_log (
   at timestamptz NOT NULL DEFAULT now()
 );
 `,
+  // 2: resumable uploads + workspace invitations
+  `
+CREATE TABLE uploads (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  size bigint NOT NULL CHECK (size > 0),
+  role text,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','completed','aborted')),
+  asset_id uuid REFERENCES assets(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX uploads_project_idx ON uploads(project_id, status);
+
+CREATE TABLE workspace_invites (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  email text NOT NULL,
+  role text NOT NULL CHECK (role IN ('editor','viewer')),
+  token_hash text NOT NULL UNIQUE,
+  created_by uuid REFERENCES users(id) ON DELETE SET NULL,
+  accepted_by uuid REFERENCES users(id) ON DELETE SET NULL,
+  accepted_at timestamptz,
+  revoked_at timestamptz,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX workspace_invites_ws_idx ON workspace_invites(workspace_id, created_at DESC);
+`,
 ];

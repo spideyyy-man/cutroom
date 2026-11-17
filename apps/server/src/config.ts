@@ -39,6 +39,10 @@ export interface Config {
   anthropicModel: string;
   whisperPython: string;
   whisperModel: string;
+  storage: 'local' | 's3';
+  s3: { bucket: string; region: string; endpoint: string; forcePathStyle: boolean; accessKeyId: string; secretAccessKey: string };
+  signedUrlTtlSec: number;
+  cacheDays: number;
 }
 
 export function loadConfig(overrides: Partial<Config> = {}): Config {
@@ -70,8 +74,20 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     anthropicModel: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-5',
     whisperPython: process.env.WHISPER_PYTHON ?? '',
     whisperModel: process.env.WHISPER_MODEL ?? 'base',
+    storage: process.env.STORAGE === 's3' ? 's3' : 'local',
+    s3: {
+      bucket: process.env.S3_BUCKET ?? '',
+      region: process.env.S3_REGION ?? 'auto',
+      endpoint: process.env.S3_ENDPOINT ?? '',
+      forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true',
+      accessKeyId: process.env.S3_ACCESS_KEY_ID ?? '',
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? '',
+    },
+    signedUrlTtlSec: num('SIGNED_URL_TTL_SEC', 900),
+    cacheDays: num('STORAGE_CACHE_DAYS', 3),
     ...overrides,
   };
+  if (cfg.storage === 's3' && !cfg.s3.bucket) throw new Error('STORAGE=s3 requires S3_BUCKET');
   if (cfg.env === 'production' && !cfg.databaseUrl) throw new Error('DATABASE_URL is required in production');
   return cfg;
 }

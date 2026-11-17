@@ -13,7 +13,8 @@
     "start": "npm run start -w @cutroom/server",
     "test": "vitest run",
     "typecheck": "tsc -p packages/shared && tsc -p apps/server && tsc -p apps/web",
-    "e2e": "playwright test"
+    "e2e": "npm run build && playwright test",
+    "test:large": "vitest run apps/server/test/large-upload.test.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",

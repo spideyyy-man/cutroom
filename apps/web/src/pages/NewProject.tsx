@@ -4,6 +4,7 @@ import { ProjectSettingsSchema, type ProjectSettings } from '@cutroom/shared';
 import { api, type Project } from '../api';
 import { Button, ErrorNote, Field, Input, Select, Textarea } from '../ui';
 import { TopBar } from './Dashboard';
+import { useWorkspaces } from './Team';
 
 export function SettingsForm({ value, onChange }: { value: ProjectSettings; onChange: (v: ProjectSettings) => void }) {
   const set = <K extends keyof ProjectSettings>(k: K, v: ProjectSettings[K]) => onChange({ ...value, [k]: v });
@@ -57,11 +58,13 @@ export function NewProject() {
   const [settings, setSettings] = useState<ProjectSettings>(ProjectSettingsSchema.parse({}));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const writable = (useWorkspaces().data ?? []).filter((w) => w.role !== 'viewer');
+  const [workspaceId, setWorkspaceId] = useState('');
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
-      const p = await api.post<Project>('/api/projects', { name, settings });
+      const p = await api.post<Project>('/api/projects', { name, settings, ...(workspaceId ? { workspaceId } : {}) });
       nav(`/p/${p.id}/import`);
     } catch (err) {
       setError(err);
@@ -78,6 +81,13 @@ export function NewProject() {
             <p className="text-dim">Defaults suit a landscape talking-head video. Everything here can be changed later.</p>
           </div>
           <Field label="Project name"><Input required autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)} placeholder="Untitled edit" /></Field>
+          {writable.length > 1 && (
+            <Field label="Workspace" hint="Everyone in the workspace can see the project.">
+              <Select value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
+                {writable.map((w) => <option key={w.id} value={w.own ? '' : w.id}>{w.own ? 'My workspace' : `${w.owner_email}'s workspace`}</option>)}
+              </Select>
+            </Field>
+          )}
           <SettingsForm value={settings} onChange={setSettings} />
           <ErrorNote error={error} />
           <div className="flex justify-end gap-2">

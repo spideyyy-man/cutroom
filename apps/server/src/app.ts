@@ -10,11 +10,13 @@ import { ZodError } from 'zod';
 import type { Config } from './config';
 import { migrate, openDb } from './db';
 import { HttpError, type Ctx } from './http';
-import { localStorage } from './storage';
+import { evictCache, makeStorage } from './storage';
 import { purgeExpiredSessions, registerAuth } from './auth';
 import { registerProjectRoutes } from './routes/projects';
 import { registerAssetRoutes } from './routes/assets';
 import { registerEditingRoutes } from './routes/editing';
+import { registerUploadRoutes } from './routes/uploads';
+import { registerTeamRoutes } from './routes/team';
 import { Worker } from './jobs';
 import { buildHandlers } from './processing';
 import { renderHandler } from './render/render';
@@ -32,7 +34,7 @@ export async function buildApp(cfg: Config, opts: { startWorker?: boolean } = {}
   fs.mkdirSync(cfg.tmpDir, { recursive: true });
   const db = await openDb(cfg.databaseUrl, cfg.dataDir);
   await migrate(db);
-  const storage = localStorage(cfg.storageDir);
+  const storage = makeStorage(cfg);
   const ctx: Ctx = { cfg, db, storage };
   const providers = await detectProviders(cfg);
 
@@ -47,12 +49,14 @@ export async function buildApp(cfg: Config, opts: { startWorker?: boolean } = {}
   // wildcard (default) serves files created after startup, e.g. a rebuilt bundle.
   await app.register(fastifyStatic, { root: fs.existsSync(cfg.webDist) ? cfg.webDist : cfg.storageDir, serve: fs.existsSync(cfg.webDist) });
 
+  // Media may be served from signed S3 URLs (redirects), so that origin is allowed for media only.
+  const mediaSrc = ["'self'", 'blob:', storage.publicOrigin ?? ''].join(' ').trim();
   app.addHook('onSend', async (_req, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('X-Frame-Options', 'DENY');
     reply.header('Referrer-Policy', 'same-origin');
     reply.header('Content-Security-Policy',
-      "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+      `default-src 'self'; img-src 'self' blob: data:; media-src ${mediaSrc}; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`);
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -73,6 +77,8 @@ export async function buildApp(cfg: Config, opts: { startWorker?: boolean } = {}
   registerProjectRoutes(app, ctx);
   registerAssetRoutes(app, ctx);
   registerEditingRoutes(app, ctx, providers);
+  registerUploadRoutes(app, ctx);
+  registerTeamRoutes(app, ctx);
 
   // SPA fallback for client-side routes.
   app.setNotFoundHandler((req, reply) => {
@@ -105,6 +111,9 @@ export async function buildApp(cfg: Config, opts: { startWorker?: boolean } = {}
 /** Retention: expired sessions, abandoned temp files (>24 h), media of projects deleted >30 days ago. */
 export async function maintenance(ctx: Ctx) {
   await purgeExpiredSessions(ctx);
+  await evictCache(ctx.storage, ctx.cfg.cacheDays);
+  // Resumable uploads idle for a day are abandoned; their .part files go with the temp sweep below.
+  await ctx.db.query(`UPDATE uploads SET status='aborted' WHERE status='open' AND updated_at < now() - interval '24 hours'`);
   const cutoff = Date.now() - 24 * 3600_000;
   for (const dir of [ctx.cfg.tmpDir, path.join(ctx.storage.root, '_render')]) {
     const entries = await fsp.readdir(dir).catch(() => [] as string[]);

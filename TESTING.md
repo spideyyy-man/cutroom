@@ -1,29 +1,38 @@
 # Testing
 
-## Strategy
-- **Unit** (`packages/shared/src/engine.test.ts`, `apps/server/test/{editing,correlate}.test.ts`): frame/timecode math, edit ops (split/trim/move/snap/rescale, immutability), caption segmentation and SRT/VTT round-trip, rough-cut proposals and sequence building with sync offsets, caption mapping through cuts, B-roll ranking, FFT and sync alignment (positive/negative/zero offsets, no aliasing with wide windows, rejection of unrelated audio).
-- **Integration on real media** (`apps/server/test/pipeline.test.ts`, fixtures generated with ffmpeg in `test/fixtures.ts`): register → project → upload 6 files (one fake rejected, duplicate detected) → probe/analysis jobs → transcription fails honestly without a provider → sync recovers the known +750 ms offset (±20 ms) → SRT transcript → rough cut with clean audio → captions follow the cut → B-roll ranked by description → graphics + logo via timeline API (409 on stale revision) → QC → export → ffprobe of the downloaded file (h264/aac, duration, 1280×720) and a pixel check that the lower third is drawn.
-- **Security**: auth required, CSRF header, cross-origin rejection, cross-user project isolation (404), validation, storage path traversal.
-- **Browser (Playwright MCP, manual run)**: register, create project, upload 6 files, analysis view, auto-sync (+750 ms, 100 %), approve, rough cut, timeline split/undo/redo with server revision checks, add lower third, 1080p export with all post-render checks green, download; horizontal-overflow sweep of all 14 pages at 390 px and 1440 px.
+## Commands
+| Command | What runs | Time on this machine |
+|---|---|---|
+| `npm test` | unit + integration (real media, real ffmpeg) incl. process-kill crash test | ~5 min |
+| `npm run e2e` | builds the web app, starts a fresh server, runs the Playwright journey in Edge | ~2.5 min |
+| `npm run test:large` | opt-in: 1.1 GB uploads (writes ~3.5 GB temp) | ~2.5 min + fixture generation |
+| `npm run typecheck` | tsc for shared, server, web | |
+
+## What is covered
+- **Unit**: frame/timecode math, edit ops (split/trim/move/snap/rescale, immutability), captions + SRT/VTT, rough cut, caption mapping through cuts, B-roll ranking, FFT sync alignment (incl. aliasing regression).
+- **Pipeline (real media)**: upload → analysis → honest STT failure → sync (+750 ms ±20) → rough cut with clean audio → captions → B-roll → graphics/logo (409 on stale revision) → QC → export → ffprobe + pixel check of the lower third.
+- **Security**: auth, CSRF header, cross-origin rejection, cross-user isolation, validation, path traversal.
+- **Resumable uploads** (`uploads.test`): chunking, offset mismatch → 409 with resume point, resume after "reload", early-complete refused, oversize chunk → 413 with offset unchanged, other users get 404, dedupe, content validation at completion, size limit, abort cleans the part file.
+- **Teams** (`team.test`): email-bound single-use invites, wrong account refused, editor/viewer permissions, role change, revoke, member removal revokes access, owner can't be removed, leaving, new projects land in the creator's own workspace.
+- **S3 storage** (`s3.test`, against an in-memory S3-compatible server — not a real provider): originals + thumbnails + waveforms in the bucket, S3 multipart for a 12 MB file, signed media URLs (TTL, Range), CSP origin, re-download after the local cache is wiped, render + signed download with `Content-Disposition`, deletion removes objects.
+- **Crash recovery** (`crash.test`): real server process with inline worker; a 2-minute render is hard-killed (whole process tree, incl. ffmpeg) at ≥3 % progress; restart on the same DB → job requeued, attempt 2/2 succeeds, 120 s output, session cookie survives.
+- **Large uploads** (`large-upload.test`, opt-in): 1.13 GB WAV over real HTTP via resumable (32 MB chunks) and single multipart request; both stored byte-identical (SHA-256); then probe/waveform/analysis of the 98-minute file.
+- **Browser** (`e2e/journey.spec.ts`): register → project → upload 6 files (fake rejected) → analysis + SRT transcript → auto-sync +750 ms + approve → rough cut → captions → lower third → **timeline drag (+60 frames), trim (−30 frames), split, undo — each checked against the saved server timeline** → QC 0 errors → 720p export → download + ffprobe duration matches timeline → invite a teammate who registers through the link and sees the shared project → no horizontal overflow on 15 pages at 390 px.
 
 ## Latest results — 2026-11-18
 ```
-✓ packages/shared/src/engine.test.ts (14)
-✓ apps/server/test/editing.test.ts (6)
-✓ apps/server/test/correlate.test.ts (6)
-✓ apps/server/test/pipeline.test.ts (2)   real media, ~19 s
-Tests 28 passed (28)
-tsc (shared, server, web): 0 errors · vite build: ok
+npm test         Test Files 8 passed | 1 skipped (9)   Tests 32 passed | 1 skipped (33)
+npm run e2e      1 passed (2.3m)
+test:large       1 passed — resumable 32.1 s, multipart 15.8 s, peak RSS growth 183 MB
+tsc              shared/server/web: 0 errors
 ```
-Browser sweep: no horizontal overflow on any page at 390 px or 1440 px. Screenshots in `test-results/screens/` (gitignored).
 
-## Defects found by browser testing (all fixed)
-1. Sync aliasing when the search window exceeded clip length (reported −32018 ms instead of +750 ms) → lag range clamped; regression test added.
-2. Uploads ~120 s each under parallel load → PGlite relaxed durability (dev DB) + real 2-at-a-time client queue (0.6 s small file).
-3. Base CSS overrode Tailwind utilities on buttons/inputs → moved to `@layer base`.
-4. New bundles served as HTML after rebuild → static wildcard serving; `/assets/*` 404s instead of SPA fallback.
-5. Phone-width page overflow from an absolutely positioned sr-only label → positioned scroll container.
-6. Empty state shown while loading (Sync); compact player broke aspect ratio; approving an unreliable sync had no warning.
+## Defects found by testing (all fixed)
+1. Sync lag aliasing beyond clip length → clamped lag range + regression test.
+2. Slow uploads on embedded Postgres → relaxed durability (dev DB) + real two-at-a-time upload queue.
+3. Base CSS overrode Tailwind utilities; stale static assets after rebuild; phone-width overflow; misleading loading state; unreliable sync approvable without warning.
+4. Resumable upload: an oversized chunk hung the request (stream error never settled) → drain-and-reject design.
+5. New projects of an invited editor would have been created in the inviter's workspace (role sort order) → own workspace first.
 
 ## Not yet covered
-Committed Playwright spec (journey is verified manually only), drag/trim e2e, worker crash/requeue, >1 GB uploads, ducking level measurement, transcription/vision providers (no credentials).
+Ducking level measurement; real S3/R2 bucket; transcription/vision providers (no credentials); multi-instance API (upload lock is in-process).

@@ -47,7 +47,8 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: Ctx) {
     const search = typeof q.search === 'string' ? q.search.slice(0, 100) : '';
     const archived = q.status === 'archived';
     return ctx.db.query(
-      `SELECT p.id, p.name, p.settings, p.stage, p.archived_at, p.created_at, p.updated_at, p.thumbnail_asset_id,
+      `SELECT p.id, p.name, p.settings, p.stage, p.archived_at, p.created_at, p.updated_at, p.thumbnail_asset_id, m.role,
+              (SELECT CASE WHEN w.owner_id = $1 THEN NULL ELSE u.email END FROM workspaces w JOIN users u ON u.id = w.owner_id WHERE w.id = p.workspace_id) AS shared_by,
               (SELECT count(*)::int FROM assets a WHERE a.project_id = p.id AND a.deleted_at IS NULL) AS asset_count,
               (SELECT revision FROM timelines t WHERE t.project_id = p.id) AS revision,
               (SELECT count(*)::int FROM jobs j WHERE j.project_id = p.id AND j.status IN ('queued','running')) AS active_jobs
@@ -62,8 +63,12 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post('/api/projects', async (req) => {
     const user = requireUser(req);
     const body = parse(CreateProjectSchema, req.body);
+    const { workspaceId } = parse(z.object({ workspaceId: z.string().uuid().optional() }).passthrough(), req.body);
+    // Default to the user's own workspace; an explicit workspace must be one they can edit.
     const [ws] = await ctx.db.query<{ workspace_id: string }>(
-      `SELECT workspace_id FROM workspace_members WHERE user_id=$1 AND role IN ('owner','editor') ORDER BY role LIMIT 1`, [user.id]);
+      `SELECT m.workspace_id FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
+        WHERE m.user_id=$1 AND m.role IN ('owner','editor') AND ($2::uuid IS NULL OR m.workspace_id = $2)
+        ORDER BY (w.owner_id = $1) DESC, w.created_at LIMIT 1`, [user.id, workspaceId ?? null]);
     if (!ws) throw new HttpError(403, 'No writable workspace', 'forbidden');
     const { width, height } = frameSize(body.settings);
     const project = await ctx.db.tx(async (t) => {

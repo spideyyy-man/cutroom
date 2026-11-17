@@ -19,7 +19,9 @@ With no `DATABASE_URL`, an embedded Postgres (PGlite) is created under `./data`.
 ## Verify
 
 ```bash
-npm test               # unit + real-media pipeline integration tests (needs ffmpeg)
+npm test               # unit + real-media integration + crash recovery (needs ffmpeg)
+npm run e2e            # Playwright browser journey (uses installed Edge; E2E_CHANNEL=chromium to change)
+npm run test:large     # opt-in 1.1 GB upload test
 npm run typecheck
 ```
 
