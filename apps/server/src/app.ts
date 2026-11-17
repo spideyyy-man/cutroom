@@ -44,7 +44,8 @@ export async function buildApp(cfg: Config, opts: { startWorker?: boolean } = {}
   await app.register(cookie);
   await app.register(rateLimit, { max: 600, timeWindow: '1 minute' });
   await app.register(multipart);
-  await app.register(fastifyStatic, { root: fs.existsSync(cfg.webDist) ? cfg.webDist : cfg.storageDir, serve: fs.existsSync(cfg.webDist), wildcard: false });
+  // wildcard (default) serves files created after startup, e.g. a rebuilt bundle.
+  await app.register(fastifyStatic, { root: fs.existsSync(cfg.webDist) ? cfg.webDist : cfg.storageDir, serve: fs.existsSync(cfg.webDist) });
 
   app.addHook('onSend', async (_req, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff');
@@ -75,7 +76,8 @@ export async function buildApp(cfg: Config, opts: { startWorker?: boolean } = {}
 
   // SPA fallback for client-side routes.
   app.setNotFoundHandler((req, reply) => {
-    if (req.method === 'GET' && !req.url.startsWith('/api/') && fs.existsSync(path.join(cfg.webDist, 'index.html'))) return reply.sendFile('index.html');
+    if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/assets/') && fs.existsSync(path.join(cfg.webDist, 'index.html')))
+      return reply.sendFile('index.html');
     return reply.status(404).send({ error: 'Not found', code: 'not_found' });
   });
 

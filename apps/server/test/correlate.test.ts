@@ -50,6 +50,15 @@ describe('align', () => {
     });
   }
 
+  it('does not alias when the search window exceeds the clip length (regression)', () => {
+    const video = source.slice(5 * rate, 15 * rate); // 10 s clip
+    const audio = source.slice(Math.round(4.25 * rate), Math.round(15.25 * rate)); // starts 0.75 s earlier
+    const res = align(onsetEnvelope(video, rate, 1000), onsetEnvelope(audio, rate, 1000), 1000, 60);
+    expect(res.offsetSec).toBeCloseTo(0.75, 2);
+    expect(res.usable).toBe(true);
+    expect(Number.isFinite(res.confidence)).toBe(true);
+  });
+
   it('reports unusable for unrelated signals', () => {
     const a = onsetEnvelope(bursts(20, rate, 1), rate, 1000);
     const b = onsetEnvelope(bursts(20, rate, 2), rate, 1000);

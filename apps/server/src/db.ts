@@ -44,7 +44,9 @@ export async function openDb(databaseUrl: string, dataDir: string): Promise<Db> 
   const { PGlite, types } = await import('@electric-sql/pglite');
   const dir = dataDir === 'memory://' ? undefined : path.join(dataDir, 'pglite');
   if (dir) fs.mkdirSync(dir, { recursive: true });
-  const lite = new PGlite(dir, { parsers: { [types.INT8]: (v: string) => Number(v) } });
+  // relaxedDurability: don't block each commit on a disk flush (seconds per write on Windows). Acceptable for the
+  // dev-only embedded DB; production requires DATABASE_URL (real Postgres, full durability).
+  const lite = new PGlite(dir, { relaxedDurability: true, parsers: { [types.INT8]: (v: string) => Number(v) } });
   type Q = { query: (s: string, p?: unknown[]) => Promise<{ rows: unknown[] }> };
   const wrap = (q: Q): Db['query'] => async <T>(sql: string, params?: unknown[]) => (await q.query(sql, params)).rows as T[];
   const db: Db = {

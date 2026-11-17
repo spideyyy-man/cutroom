@@ -95,8 +95,11 @@ export function align(ref: Float64Array, other: Float64Array, rate: number, maxL
   }
   fft(ar, ai, true);
   const corrAt = (k: number) => ar[(k + size) % size]! / norm;
+  // Only lags with real overlap are valid; beyond them the circular FFT result wraps and aliases the true peak.
+  const lo = Math.max(-maxLag, -(ref.length - 1));
+  const hi = Math.min(maxLag, other.length - 1);
   let best = -Infinity, bestK = 0;
-  for (let k = -maxLag; k <= maxLag; k++) {
+  for (let k = lo; k <= hi; k++) {
     const c = corrAt(k);
     if (c > best) {
       best = c;
@@ -105,8 +108,9 @@ export function align(ref: Float64Array, other: Float64Array, rate: number, maxL
   }
   const guard = Math.max(1, Math.round(0.1 * rate));
   let second = 1e-9;
-  for (let k = -maxLag; k <= maxLag; k++) if (Math.abs(k - bestK) > guard) second = Math.max(second, corrAt(k));
+  for (let k = lo; k <= hi; k++) if (Math.abs(k - bestK) > guard) second = Math.max(second, corrAt(k));
   const prominence = best / second;
-  const confidence = Math.max(0, Math.min(1, ((prominence - 1) / 1.5) * Math.min(1, best / 0.2)));
+  const c = ((prominence - 1) / 1.5) * Math.min(1, best / 0.2);
+  const confidence = Number.isFinite(c) ? Math.max(0, Math.min(1, c)) : 0;
   return { offsetSec: bestK / rate, peak: best, prominence, confidence, usable: prominence > 1.5 && best > 0.05 };
 }

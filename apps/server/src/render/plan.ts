@@ -1,4 +1,4 @@
-﻿import { clipEnd, isAudioTrack, TextStyleSchema, type Clip, type TextStyle, type Timeline, type Track } from '@cutroom/shared';
+﻿import { clipEnd, isAudioTrack, resolveTextStyle, type Clip, type Timeline, type Track } from '@cutroom/shared';
 
 // Timeline document -> ffmpeg invocation. Pure: no I/O, so it is unit-testable and the export is a
 // deterministic function of the timeline snapshot it was given.
@@ -185,22 +185,9 @@ const assTime = (s: number) => {
   return `${Math.floor(cs / 360000)}:${String(Math.floor(cs / 6000) % 60).padStart(2, '0')}:${String(Math.floor(cs / 100) % 60).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
 };
 // Neutralise ASS control characters in user text.
-export const assText = (s: string) => s.replace(/\\/g, 'â§µ').replace(/\{/g, '(').replace(/\}/g, ')').replace(/\r?\n/g, '\\N');
+export const assText = (s: string) => s.replace(/\\/g, '⧵').replace(/\{/g, '(').replace(/\}/g, ')').replace(/\r?\n/g, '\\N');
 
-const TEMPLATE_DEFAULTS: Record<string, Partial<TextStyle>> = {
-  title: { size: 110, y: 0.5, x: 0.5, align: 'center' },
-  lowerThird: { size: 54, y: 0.86, x: 0.06, align: 'left', background: '#111111', backgroundOpacity: 0.75 },
-  callout: { size: 48, y: 0.25, x: 0.5, background: '#F5C542', color: '#111111', backgroundOpacity: 0.95 },
-  kinetic: { size: 96, y: 0.5, x: 0.5 },
-  highlight: { size: 72, y: 0.5, x: 0.5 },
-  plain: { size: 64 },
-  caption: {},
-};
-
-export function resolveStyle(tl: Timeline, c: Clip): TextStyle {
-  const base = c.template === 'caption' ? tl.captionStyle : TextStyleSchema.parse({});
-  return TextStyleSchema.parse({ ...base, ...TEMPLATE_DEFAULTS[c.template ?? 'plain'], ...(c.style ?? {}) });
-}
+export const resolveStyle = resolveTextStyle;
 
 export function buildAss(tl: Timeline, includeCaptions: boolean): string {
   const W = tl.width, H = tl.height, fps = tl.fps;

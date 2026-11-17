@@ -1,0 +1,24 @@
+# Security model
+
+## Trust boundaries
+Browser ↔ API (untrusted input), uploaded media (untrusted bytes parsed by ffmpeg), AI providers (untrusted output), storage/DB (trusted, private).
+
+## Controls in place
+- **Auth**: scrypt (N=2^15) password hashes; 32-byte random session tokens stored as SHA-256; `HttpOnly`, `SameSite=Lax`, `Secure` in production; logout deletes the session; constant-time compare and dummy hash for unknown emails.
+- **CSRF**: every non-GET `/api/*` request must send `X-Requested-With: cutroom` (forces CORS preflight; no CORS is enabled) and, if present, a same-host `Origin`.
+- **Authorization / IDOR**: every project/asset/job/export/suggestion/version route resolves ownership through `workspace_members`; foreign and missing IDs both return 404. Viewers are read-only; only owners delete/restore.
+- **Rate limits**: 600 req/min/IP globally, 10/min on register/login.
+- **Validation**: zod schemas on every body; UUID checks on params; timeline documents validated (schema + overlap/consistency) before every write.
+- **Uploads**: streamed to a random temp name (`wx`), size limit, per-request file count and per-project asset limits; type detected from content (ffprobe container whitelist, or a strict SRT/VTT parse) — never from extension or client MIME; client filename is display-only; storage keys are server-generated and checked against a `[a-z0-9/_.-]` whitelist with root-escape protection; ffprobe errors are stripped of server paths.
+- **ffmpeg**: spawned with argument arrays (no shell), `-protocol_whitelist file` on every input (blocks http/concat/playlist tricks), per-job timeouts and abort-on-cancel, optional thread cap, render graph built from validated numbers and server keys only; ASS text is escaped.
+- **Headers**: CSP (`default-src 'self'`, no inline scripts), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`.
+- **Secrets**: only from environment; never sent to the client; request logs redact cookie/authorization.
+- **Audit log**: register/login/failed login, project create/update/delete/restore/duplicate, uploads, deletes, sync approval, exports/downloads.
+- **Retention**: expired sessions purged; temp files >24 h removed; projects deleted >30 days ago have media, exports and rows purged (shared files kept while referenced).
+
+## Known gaps (accepted for now, must be addressed before public launch)
+- No malware scanning of uploads (media is only ever parsed by ffmpeg, never executed or served with active content types).
+- No OS-level sandbox/cgroup memory limit around ffmpeg on Windows; run workers in containers with CPU/memory limits in production.
+- Local storage serves files through authenticated routes; there are no expiring signed URLs (needed with S3 — see ARCHITECTURE.md).
+- No email verification, password reset, or MFA.
+- `/api/health` is public and reports which AI providers are configured (no secrets).

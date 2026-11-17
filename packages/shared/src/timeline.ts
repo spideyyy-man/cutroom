@@ -14,7 +14,7 @@ export const ANIMATIONS = ['none', 'fade', 'slideUp', 'pop', 'typewriter', 'word
 const frames = z.number().int().min(0);
 
 export const TextStyleSchema = z.object({
-  font: z.string().max(80).default('Inter'),
+  font: z.string().max(80).regex(/^[\w \-]+$/).default('Arial'),
   size: z.number().min(8).max(400).default(64),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#FFFFFF'),
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#F5C542'),
@@ -94,6 +94,22 @@ export const TimelineSchema = z.object({
   captionStyle: TextStyleSchema.default({}),
 });
 export type Timeline = z.infer<typeof TimelineSchema>;
+
+/** Per-template style defaults. Shared so the browser preview and the renderer lay text out identically. */
+export const TEMPLATE_DEFAULTS: Record<string, Partial<TextStyle>> = {
+  title: { size: 110, y: 0.5, x: 0.5, align: 'center' },
+  lowerThird: { size: 54, y: 0.86, x: 0.06, align: 'left', background: '#111111', backgroundOpacity: 0.75 },
+  callout: { size: 48, y: 0.25, x: 0.5, background: '#F5C542', color: '#111111', backgroundOpacity: 0.95 },
+  kinetic: { size: 96, y: 0.5, x: 0.5 },
+  highlight: { size: 72, y: 0.5, x: 0.5 },
+  plain: { size: 64 },
+  caption: {},
+};
+
+export function resolveTextStyle(tl: Pick<Timeline, 'captionStyle'>, c: Pick<Clip, 'template' | 'style'>): TextStyle {
+  const base = c.template === 'caption' ? tl.captionStyle : TextStyleSchema.parse({});
+  return TextStyleSchema.parse({ ...base, ...TEMPLATE_DEFAULTS[c.template ?? 'plain'], ...(c.style ?? {}) });
+}
 
 // ---------- Construction ----------
 
