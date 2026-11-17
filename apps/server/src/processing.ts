@@ -1,0 +1,186 @@
+import crypto from 'node:crypto';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { AssetRow } from './http';
+import { enqueue, PermanentError, type Handler, type JobContext } from './jobs';
+import {
+  classify, detectQuality, detectScenes, detectSilence, decodePcm, ffmpeg, measureLoudness, probe, SAFE_INPUT, waveformPeaks,
+} from './media/ffmpeg';
+import { align, onsetEnvelope } from './media/correlate';
+import type { Providers } from './providers';
+
+async function loadAsset(jc: JobContext, id = jc.job.asset_id): Promise<AssetRow> {
+  const [a] = await jc.db.query<AssetRow>('SELECT * FROM assets WHERE id=$1 AND deleted_at IS NULL', [id]);
+  if (!a) throw new PermanentError('Asset no longer exists');
+  return a;
+}
+
+async function withTmp<T>(jc: JobContext, fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = path.join(jc.cfg.tmpDir, `job-${jc.job.id}-${crypto.randomBytes(3).toString('hex')}`);
+  await fsp.mkdir(dir, { recursive: true });
+  try {
+    return await fn(dir);
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+}
+
+const sibling = (key: string, file: string) => path.posix.join(path.posix.dirname(key), file);
+
+async function saveResult(jc: JobContext, assetId: string, kind: string, method: string, provider: string, source: string, data: unknown, error: string | null = null) {
+  await jc.db.query(
+    `INSERT INTO analysis_results(asset_id, kind, method, provider, source, data, error) VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (asset_id, kind) DO UPDATE SET method=excluded.method, provider=excluded.provider, source=excluded.source,
+       data=excluded.data, error=excluded.error, approval='pending', created_at=now()`,
+    [assetId, kind, method, provider, source, JSON.stringify(data), error]);
+}
+
+/** Post-upload: authoritative metadata, thumbnail, browser proxy, waveform. Then queues analysis. */
+const probeHandler: Handler = async (jc) => {
+  const a = await loadAsset(jc);
+  const file = jc.storage.pathFor(a.storage_key);
+  const meta = classify(await probe(jc.cfg, file, jc.signal));
+  await jc.progress(0.1);
+  const thumbPath = jc.storage.pathFor(sibling(a.storage_key, 'thumb.jpg'));
+  if (meta.hasVideo) {
+    const at = meta.kind === 'image' ? [] : ['-ss', String(Math.min(meta.duration * 0.1, 5))];
+    await ffmpeg(jc.cfg, [...at, ...SAFE_INPUT, '-i', file, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', thumbPath], { signal: jc.signal, timeoutMs: 120_000 });
+  }
+  await jc.progress(0.25);
+  // Browser-safe proxy when the original isn't H.264/VP9/AV1 in MP4/WebM, or is larger than 1080p.
+  if (meta.kind === 'video') {
+    const playable = ['h264', 'vp9', 'av1', 'vp8'].includes(meta.videoCodec ?? '') && /mp4|mov|webm/.test(meta.container) &&
+      (meta.height ?? 0) <= 1080 && (!meta.hasAudio || ['aac', 'mp3', 'opus', 'vorbis'].includes(meta.audioCodec ?? ''));
+    if (!playable) {
+      await jc.log('Creating 540p browser proxy');
+      const out = jc.storage.pathFor(sibling(a.storage_key, 'proxy.mp4'));
+      await ffmpeg(jc.cfg, [...SAFE_INPUT, '-i', file, '-progress', 'pipe:1', '-vf', 'scale=-2:540', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28',
+        '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], {
+        signal: jc.signal, timeoutMs: jc.job.timeout_ms,
+        onLine: (l) => {
+          const m = /^out_time_us=(\d+)/.exec(l);
+          if (m && meta.duration) void jc.progress(0.25 + 0.55 * Math.min(1, Number(m[1]) / 1e6 / meta.duration));
+        },
+      });
+    }
+  }
+  if (meta.hasAudio && meta.duration > 0) {
+    const wf = await waveformPeaks(jc.cfg, file, meta.duration, jc.signal);
+    await fsp.writeFile(jc.storage.pathFor(sibling(a.storage_key, 'waveform.json')), JSON.stringify(wf));
+  }
+  await jc.db.query(`UPDATE assets SET status='ready', metadata=$2, error=NULL, updated_at=now() WHERE id=$1`, [a.id, JSON.stringify(meta)]);
+  if (meta.hasVideo)
+    await jc.db.query('UPDATE projects SET thumbnail_asset_id=$2 WHERE id=$1 AND thumbnail_asset_id IS NULL', [a.project_id, a.id]);
+  if (meta.kind !== 'image') await enqueue(jc, 'analyze', { projectId: a.project_id, assetId: a.id, dedupeKey: `analyze:${a.id}` });
+  return meta;
+};
+
+/** Scenes, silence, black/frozen frames, loudness; plus AI shot descriptions when a vision provider exists. */
+export const analyzeHandler = (providers: Providers): Handler => async (jc) => {
+  const a = await loadAsset(jc);
+  if (a.status !== 'ready') throw new Error('Asset is still processing');
+  const file = jc.storage.pathFor(a.storage_key);
+  const m = a.metadata as { hasVideo: boolean; hasAudio: boolean; duration: number };
+  const sceneThreshold = Number(jc.job.payload.sceneThreshold ?? 0.3);
+  const noiseDb = Number(jc.job.payload.noiseDb ?? -35);
+  const summary: Record<string, unknown> = {};
+  if (m.hasVideo) {
+    const cuts = await detectScenes(jc.cfg, file, sceneThreshold, jc.signal);
+    const bounds = [0, ...cuts.map((c) => c.time), m.duration];
+    const shots = bounds.slice(0, -1).map((s, i) => ({ start: s, end: bounds[i + 1]!, score: i ? cuts[i - 1]!.score : null }));
+    await saveResult(jc, a.id, 'scenes', `ffmpeg scene score > ${sceneThreshold}`, 'ffmpeg', 'real', { threshold: sceneThreshold, shots });
+    summary.shots = shots.length;
+    await jc.progress(0.35);
+    const q = await detectQuality(jc.cfg, file, true, jc.signal);
+    const clamp = (r: { start: number; end: number }) => ({ start: r.start, end: Math.min(r.end, m.duration) });
+    await saveResult(jc, a.id, 'quality', 'ffmpeg blackdetect + freezedetect', 'ffmpeg', 'real', { black: q.black.map(clamp), frozen: q.frozen.map(clamp) });
+    await jc.progress(0.6);
+  }
+  if (m.hasAudio) {
+    const silences = (await detectSilence(jc.cfg, file, noiseDb, 0.3, jc.signal)).map((s) => ({ start: s.start, end: Math.min(s.end, m.duration) }));
+    await saveResult(jc, a.id, 'silence', `ffmpeg silencedetect ${noiseDb} dB, >= 0.3 s`, 'ffmpeg', 'real', { noiseDb, minDuration: 0.3, silences });
+    const loud = await measureLoudness(jc.cfg, file, jc.signal);
+    await saveResult(jc, a.id, 'loudness', 'ffmpeg volumedetect', 'ffmpeg', 'real', loud);
+    summary.silences = silences.length;
+    summary.loudness = loud;
+  }
+  await jc.progress(0.8);
+  if (m.hasVideo && a.kind === 'video') {
+    if (!providers.vision) {
+      await saveResult(jc, a.id, 'vision', 'none', 'none', 'unavailable', { reason: providers.status.vision.reason });
+    } else {
+      try {
+        const vision = providers.vision;
+        const images = await withTmp(jc, async (dir) => {
+          const n = Math.min(6, Math.max(1, Math.round(m.duration / 5)));
+          const times = Array.from({ length: n }, (_, i) => (m.duration * (i + 0.5)) / n);
+          const out: { jpeg: Buffer; time: number }[] = [];
+          for (const [i, t] of times.entries()) {
+            const f = path.join(dir, `f${i}.jpg`);
+            await ffmpeg(jc.cfg, ['-ss', t.toFixed(2), ...SAFE_INPUT, '-i', file, '-frames:v', '1', '-vf', 'scale=512:-2', f], { signal: jc.signal, timeoutMs: 60_000 });
+            out.push({ jpeg: await fsp.readFile(f), time: t });
+          }
+          return out;
+        });
+        const d = await vision.describe(images, jc.signal);
+        await saveResult(jc, a.id, 'vision', 'keyframe description', vision.name, 'real', d);
+      } catch (e) {
+        await jc.log(`Vision failed: ${(e as Error).message}`, 'warn');
+        await saveResult(jc, a.id, 'vision', 'keyframe description', providers.vision.name, 'unavailable', {}, (e as Error).message);
+      }
+    }
+  }
+  return summary;
+};
+
+export const transcribeHandler = (providers: Providers): Handler => async (jc) => {
+  const a = await loadAsset(jc);
+  if (!providers.transcription) throw new PermanentError(providers.status.transcription.reason);
+  const t = providers.transcription;
+  await jc.log(`Transcribing with ${t.name}`);
+  const result = await withTmp(jc, (dir) => t.transcribe(jc.storage.pathFor(a.storage_key), String(jc.job.payload.language ?? ''), jc.signal, dir));
+  const text = result.segments.map((s) => s.text).join(' ');
+  await jc.db.query(
+    `INSERT INTO transcripts(asset_id, provider, source, language, text, segments) VALUES ($1,$2,'real',$3,$4,$5)
+     ON CONFLICT (asset_id) DO UPDATE SET provider=excluded.provider, source='real', language=excluded.language, text=excluded.text,
+       segments=excluded.segments, updated_at=now()`,
+    [a.id, result.provider, result.language, text, JSON.stringify(result.segments)]);
+  return { segments: result.segments.length, words: result.segments.reduce((n, s) => n + (s.words?.length ?? 0), 0) };
+};
+
+/** Aligns a separately recorded audio file to a video's scratch audio. */
+const syncHandler: Handler = async (jc) => {
+  const { videoAssetId, audioAssetId, maxOffsetSec } = jc.job.payload as { videoAssetId: string; audioAssetId: string; maxOffsetSec: number };
+  const video = await loadAsset(jc, videoAssetId);
+  const audio = await loadAsset(jc, audioAssetId);
+  const vm = video.metadata as { hasAudio: boolean; duration: number };
+  const upsert = (offsetMs: number, confidence: number | null, method: string, detail: object) =>
+    jc.db.query(
+      `INSERT INTO sync_records(project_id, video_asset_id, audio_asset_id, offset_ms, confidence, method, detail, approved)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,false)
+       ON CONFLICT (project_id, video_asset_id) DO UPDATE SET audio_asset_id=excluded.audio_asset_id, offset_ms=excluded.offset_ms,
+         confidence=excluded.confidence, method=excluded.method, detail=excluded.detail, approved=false, updated_at=now()`,
+      [jc.job.project_id, video.id, audio.id, offsetMs, confidence, method, JSON.stringify(detail)]);
+  if (!vm.hasAudio) {
+    await upsert(0, null, 'none', { usable: false, reason: 'The video has no audio track to use as a sync reference. Align manually.' });
+    return { usable: false };
+  }
+  // Analyse the first 5 minutes plus the allowed offset of each file.
+  const window = 300 + maxOffsetSec;
+  const rate = 8000;
+  const [pv, pa] = await Promise.all([decodePcm(jc.cfg, jc.storage.pathFor(video.storage_key), rate, window, jc.signal),
+    decodePcm(jc.cfg, jc.storage.pathFor(audio.storage_key), rate, window, jc.signal)]);
+  await jc.progress(0.5);
+  const res = align(onsetEnvelope(pv, rate, 1000), onsetEnvelope(pa, rate, 1000), 1000, maxOffsetSec);
+  const detail = {
+    usable: res.usable, peak: res.peak, prominence: res.prominence, analysedSeconds: Math.min(window, pv.length / rate),
+    reason: res.usable ? 'Distinct correlation peak found between scratch audio and clean audio.'
+      : 'No distinct match. The recordings may not share the same sound, or the offset is larger than the search window. Align manually.',
+  };
+  await upsert(Math.round(res.offsetSec * 1000), res.confidence, 'onset cross-correlation', detail);
+  return { offsetMs: Math.round(res.offsetSec * 1000), ...detail, confidence: res.confidence };
+};
+
+export function buildHandlers(providers: Providers, extra: Record<string, Handler>): Record<string, Handler> {
+  return { probe: probeHandler, analyze: analyzeHandler(providers), transcribe: transcribeHandler(providers), sync: syncHandler, ...extra };
+}
