@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-11-18T18:05:33.991Z",
+        "reason": "Claude: showcase reuses the app's established font stack (apps/web/src/styles.css --font-sans) for consistency; Inter is a fallback name, not a loaded webfont"
+      }
+    ]
+  }
+}
