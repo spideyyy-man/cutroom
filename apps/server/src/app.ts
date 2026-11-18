@@ -17,6 +17,7 @@ import { registerAssetRoutes } from './routes/assets';
 import { registerEditingRoutes } from './routes/editing';
 import { registerUploadRoutes } from './routes/uploads';
 import { registerTeamRoutes } from './routes/team';
+import { registerSettingsRoutes, SettingsService } from './settings';
 import { Worker } from './jobs';
 import { buildHandlers } from './processing';
 import { renderHandler } from './render/render';
@@ -37,6 +38,8 @@ export async function buildApp(cfg: Config, opts: { startWorker?: boolean } = {}
   const storage = makeStorage(cfg);
   const ctx: Ctx = { cfg, db, storage };
   const providers = await detectProviders(cfg);
+  const settings = new SettingsService(ctx, providers);
+  await settings.refresh(true); // admin settings from the DB override environment variables
 
   const app = Fastify({
     logger: cfg.env === 'test' ? false : { level: 'info', redact: ['req.headers.cookie', 'req.headers.authorization'] },
@@ -45,7 +48,8 @@ export async function buildApp(cfg: Config, opts: { startWorker?: boolean } = {}
   });
   await app.register(cookie);
   await app.register(rateLimit, { max: 600, timeWindow: '1 minute' });
-  await app.register(multipart);
+  // Oversized files are reported per file (truncated flag) while the rest of the batch continues.
+  await app.register(multipart, { throwFileSizeLimit: false });
   // wildcard (default) serves files created after startup, e.g. a rebuilt bundle.
   await app.register(fastifyStatic, { root: fs.existsSync(cfg.webDist) ? cfg.webDist : cfg.storageDir, serve: fs.existsSync(cfg.webDist) });
 
@@ -79,6 +83,7 @@ export async function buildApp(cfg: Config, opts: { startWorker?: boolean } = {}
   registerEditingRoutes(app, ctx, providers);
   registerUploadRoutes(app, ctx);
   registerTeamRoutes(app, ctx);
+  registerSettingsRoutes(app, ctx, settings);
 
   // SPA fallback for client-side routes.
   app.setNotFoundHandler((req, reply) => {
@@ -89,7 +94,7 @@ export async function buildApp(cfg: Config, opts: { startWorker?: boolean } = {}
 
   let worker: Worker | null = null;
   if (opts.startWorker ?? cfg.inlineWorker) {
-    worker = new Worker(ctx, buildHandlers(providers, { render: renderHandler }), cfg.workerConcurrency);
+    worker = new Worker(ctx, buildHandlers(providers, { render: renderHandler }), cfg.workerConcurrency, () => settings.refresh());
     await worker.start({ recoverAll: db.kind === 'pglite' });
     (app as unknown as { worker: Worker }).worker = worker;
   }

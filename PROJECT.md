@@ -21,4 +21,5 @@ Status legend: **Implemented** (works, tested) · **Partial** (works with docume
 | 13 Export | Implemented | MP4 H.264/AAC, resolution/fps/quality/audio bitrate, burn-in toggle, background job with progress, post-render validation, retry, download, history |
 | Auth / teams | Implemented | email+password, sessions; Team page: invite links (email-bound, single-use, 7 days), editor/viewer roles, role changes, removal, leave; shared projects badged on the dashboard. No email delivery (owner copies the link) |
 | Storage | Implemented | local disk or S3-compatible bucket (`STORAGE=s3`) with signed URLs and a local processing cache. S3 verified against an in-memory S3-compatible test server, not yet against a real provider |
+| Settings | Implemented | admin page for AI keys (encrypted, tested against the provider), local Whisper, vision model, product name, upload limits, system status; account password + sessions |
 | Deployment | Not done | requires a host decision and credentials — see DEPLOYMENT.md |

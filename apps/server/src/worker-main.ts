@@ -6,13 +6,17 @@ import { Worker } from './jobs';
 import { buildHandlers } from './processing';
 import { renderHandler } from './render/render';
 import { detectProviders } from './providers';
+import { SettingsService } from './settings';
 
 const cfg = loadConfig();
 if (!cfg.databaseUrl) throw new Error('A separate worker needs DATABASE_URL (embedded PGlite is single-process)');
 const db = await openDb(cfg.databaseUrl, cfg.dataDir);
 await migrate(db);
 const ctx = { cfg, db, storage: makeStorage(cfg) };
-const worker = new Worker(ctx, buildHandlers(await detectProviders(cfg), { render: renderHandler }), cfg.workerConcurrency);
+const providers = await detectProviders(cfg);
+const settings = new SettingsService(ctx, providers);
+await settings.refresh(true);
+const worker = new Worker(ctx, buildHandlers(providers, { render: renderHandler }), cfg.workerConcurrency, () => settings.refresh());
 await worker.start();
 console.log(`worker ${worker.id} started, concurrency ${cfg.workerConcurrency}`);
 for (const sig of ['SIGINT', 'SIGTERM'] as const)

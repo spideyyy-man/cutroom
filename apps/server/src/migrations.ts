@@ -233,4 +233,18 @@ CREATE TABLE workspace_invites (
 );
 CREATE INDEX workspace_invites_ws_idx ON workspace_invites(workspace_id, created_at DESC);
 `,
+  // 3: instance settings (admin-editable) and admin flag
+  `
+ALTER TABLE users ADD COLUMN is_admin boolean NOT NULL DEFAULT false;
+UPDATE users SET is_admin = true WHERE id = (SELECT id FROM users ORDER BY created_at LIMIT 1);
+CREATE TABLE app_settings (
+  id int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  revision int NOT NULL DEFAULT 0,
+  data jsonb NOT NULL DEFAULT '{}'::jsonb,
+  secrets jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_by uuid REFERENCES users(id) ON DELETE SET NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO app_settings(id) VALUES (1);
+`,
 ];

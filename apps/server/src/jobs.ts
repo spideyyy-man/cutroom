@@ -57,7 +57,11 @@ export class Worker {
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
 
-  constructor(private ctx: Ctx, private handlers: Partial<Record<JobType, Handler>>, private concurrency: number) {}
+  constructor(
+    private ctx: Ctx, private handlers: Partial<Record<JobType, Handler>>, private concurrency: number,
+    /** Runs before each job, e.g. to pick up settings changed in another process. */
+    private beforeJob?: () => Promise<void>,
+  ) {}
 
   async start(opts: { recoverAll?: boolean } = {}) {
     // Recovery: jobs left 'running' by a dead worker go back to the queue (counted as an attempt).
@@ -125,6 +129,7 @@ export class Worker {
     const handler = this.handlers[job.type];
     try {
       if (!handler) throw new PermanentError(`No handler for job type ${job.type}`);
+      await this.beforeJob?.();
       await log(`Started (attempt ${job.attempts}/${job.max_attempts})`);
       const result = await handler({ ...this.ctx, job, signal: ac.signal, log, progress });
       const [cur] = await db.query<{ status: string }>('SELECT status FROM jobs WHERE id=$1', [job.id]);

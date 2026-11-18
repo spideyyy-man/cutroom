@@ -9,6 +9,9 @@
 - With several API instances, route `/api/uploads/*` with sticky sessions (the per-upload chunk lock is in-process).
 - HTTPS termination in front of the API (cookies are `Secure` in production).
 
+## Settings page vs environment
+API keys, local Whisper, vision model, product name and upload limits can be set by an administrator on **Settings** (the first account registered is the administrator). Values saved there override the environment variables below and apply without a restart, including in separate worker processes. Database, storage and worker topology stay environment-only.
+
 ## Environment variables
 | Name | Required | Default | Purpose |
 |---|---|---|---|
@@ -30,6 +33,7 @@
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | with s3 | — | credentials (or the standard AWS credential chain) |
 | `SIGNED_URL_TTL_SEC` | no | 900 | lifetime of direct media/download URLs |
 | `STORAGE_CACHE_DAYS` | no | 3 | S3 mode: local cached copies unused this long are evicted |
+| `SETTINGS_KEY` | prod | key file in DATA_DIR | 32-byte base64 key that encrypts API keys saved on the Settings page (`node -e "console.log(crypto.randomBytes(32).toString('base64'))"`). Keep it out of the DB backups |
 | `OPENAI_API_KEY` | optional | — | enables Whisper transcription |
 | `WHISPER_PYTHON`, `WHISPER_MODEL` | optional | —, base | local faster-whisper instead of OpenAI |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | optional | —, claude-sonnet-5-5 | enables shot descriptions |

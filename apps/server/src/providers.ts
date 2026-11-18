@@ -138,16 +138,16 @@ export interface Providers {
 
 export async function detectProviders(cfg: Config): Promise<Providers> {
   let transcription: TranscriptionProvider | null = null;
-  let tReason = 'No transcription provider configured. Set OPENAI_API_KEY, or WHISPER_PYTHON to a Python with faster-whisper installed. You can still import SRT/VTT transcripts.';
+  let tReason = 'No transcription provider configured. Add an OpenAI key or a local Whisper in Settings → AI providers. You can still import SRT/VTT transcripts.';
   if (cfg.openaiApiKey) {
     transcription = openaiTranscriber(cfg);
-    tReason = 'OpenAI Whisper API (key configured; not verified until first use)';
+    tReason = 'OpenAI Whisper API (key configured; use Test in Settings to verify it)';
   } else if (cfg.whisperPython) {
     const r = await run(cfg.whisperPython, ['-I', '-c', 'import faster_whisper'], { timeoutMs: 60_000 }).catch(() => null);
     if (r?.code === 0) {
       transcription = localWhisper(cfg);
       tReason = `Local faster-whisper (${cfg.whisperModel}) on CPU`;
-    } else tReason = `WHISPER_PYTHON is set but faster_whisper could not be imported`;
+    } else tReason = 'Local Whisper is set, but faster-whisper could not be imported from that Python. Check Settings → AI providers.';
   }
   const vision = cfg.anthropicApiKey ? anthropicVision(cfg) : null;
   return {
@@ -158,7 +158,7 @@ export async function detectProviders(cfg: Config): Promise<Providers> {
       vision: {
         name: vision?.name ?? null,
         available: !!vision,
-        reason: vision ? 'Anthropic vision (key configured; not verified until first use)' : 'No vision provider. Set ANTHROPIC_API_KEY to enable shot descriptions. Add descriptions and tags manually meanwhile.',
+        reason: vision ? 'Anthropic vision (key configured; use Test in Settings to verify it)' : 'No vision provider. Add an Anthropic key in Settings → AI providers to enable shot descriptions. Add descriptions and tags manually meanwhile.',
       },
     },
   };

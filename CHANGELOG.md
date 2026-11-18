@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 — 2026-11-18
+- Settings page: AI provider keys (encrypted, masked, real connection test), local Whisper, vision model, product name, upload limits, system status; account password change and "sign out other devices". Applies live without restart; admin-only (first account).
+- Fix: an oversized file in a multipart batch failed the whole request with a bare 413; now reported per file.
+
 ## 0.2.0 — 2026-11-18
 - Resumable chunked uploads for files > 32 MB (survive network errors and page reloads); shared `ingestFile` validation path.
 - S3-compatible storage (`STORAGE=s3`): bucket storage with local processing cache, signed media/download URLs, multipart uploads, cache eviction.

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
 import { CredentialsSchema } from '@cutroom/shared';
 import { audit, HttpError, parse, requireUser, type Ctx } from './http';
 
@@ -65,7 +66,9 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
     const user = await ctx.db.tx(async (t) => {
       const [exists] = await t.query('SELECT 1 FROM users WHERE email = $1', [email]);
       if (exists) throw new HttpError(409, 'An account with this email already exists', 'conflict');
-      const [u] = await t.query<{ id: string }>('INSERT INTO users(email, password_hash) VALUES ($1,$2) RETURNING id', [email, hash]);
+      // The first account on an instance administers it (settings page).
+      const [u] = await t.query<{ id: string }>(
+        'INSERT INTO users(email, password_hash, is_admin) VALUES ($1,$2, NOT EXISTS (SELECT 1 FROM users WHERE is_admin)) RETURNING id', [email, hash]);
       const [ws] = await t.query<{ id: string }>(`INSERT INTO workspaces(name, owner_id) VALUES ('Personal', $1) RETURNING id`, [u!.id]);
       await t.query(`INSERT INTO workspace_members(workspace_id, user_id, role) VALUES ($1,$2,'owner')`, [ws!.id, u!.id]);
       return u!;
@@ -99,7 +102,27 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
 
   app.get('/api/auth/me', async (req) => {
     const user = requireUser(req);
-    return { ...user, brand: ctx.cfg.brandName };
+    const [u] = await ctx.db.query<{ is_admin: boolean }>('SELECT is_admin FROM users WHERE id=$1', [user.id]);
+    return { ...user, isAdmin: !!u?.is_admin, brand: ctx.cfg.brandName };
+  });
+
+  // Changing the password signs out every other session.
+  app.post('/api/auth/password', authLimit, async (req) => {
+    const user = requireUser(req);
+    const b = parse(z.object({ current: z.string().min(1).max(200), next: CredentialsSchema.shape.password }), req.body);
+    const [u] = await ctx.db.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id=$1', [user.id]);
+    if (!u || !(await verifyPassword(b.current, u.password_hash))) throw new HttpError(400, 'Current password is incorrect', 'validation');
+    await ctx.db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [user.id, await hashPassword(b.next)]);
+    await ctx.db.query('DELETE FROM sessions WHERE user_id=$1 AND id <> $2', [user.id, tokenHash(req.cookies[COOKIE] ?? '')]);
+    await audit(ctx, user.id, null, 'auth.password_change');
+    return { ok: true };
+  });
+
+  app.post('/api/auth/logout-others', async (req) => {
+    const user = requireUser(req);
+    const rows = await ctx.db.query('DELETE FROM sessions WHERE user_id=$1 AND id <> $2 RETURNING id', [user.id, tokenHash(req.cookies[COOKIE] ?? '')]);
+    await audit(ctx, user.id, null, 'auth.logout_others', { count: rows.length });
+    return { signedOut: rows.length };
   });
 }
 

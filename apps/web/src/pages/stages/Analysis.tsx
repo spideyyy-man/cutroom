@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { api, fileUrl, type AssetDetail } from '../../api';
 import { useAssets, useJobs, useProjectId, useProviders } from '../../hooks';
 import { toast } from '../../store';
@@ -36,7 +37,7 @@ function TranscriptPanel({ detail, projectId }: { detail: AssetDetail; projectId
           </>
         )}
       </div>
-      {!tp?.available && <p className="text-[12px] text-warn mb-3">{tp?.reason}</p>}
+      {!tp?.available && <p className="text-[12px] text-warn mb-3">{tp?.reason} <Link to="/settings" className="text-accent hover:underline">Open Settings</Link></p>}
       {lastFail?.status === 'failed' && !t && <ErrorNote error={new Error(lastFail.error ?? 'Transcription failed')} />}
       {!t ? <p className="text-dim">No transcript yet. Captions and transcript-based editing need one.</p> : (
         <ol className="flex flex-col gap-1 max-h-96 overflow-auto">

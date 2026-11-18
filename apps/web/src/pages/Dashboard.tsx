@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { Archive, ArchiveRestore, Copy, Film, LogOut, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2, Users } from 'lucide-react';
+import { Archive, ArchiveRestore, Copy, Film, LogOut, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Settings, Trash2, Users } from 'lucide-react';
 import { api, fileUrl, type Project } from '../api';
 import { useLogout, useMe } from '../App';
 import { toast } from '../store';
@@ -20,6 +20,7 @@ export function TopBar({ children }: { children?: React.ReactNode }) {
       </Link>
       <div className="flex-1 flex items-center gap-3 min-w-0">{children}</div>
       <Link to="/team" className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-md)] text-dim hover:text-fg hover:bg-hover font-medium text-[12px]"><Users size={14} />Team</Link>
+      <Link to="/settings" className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-md)] text-dim hover:text-fg hover:bg-hover font-medium text-[12px]" aria-label="Settings"><Settings size={14} /><span className="hidden sm:inline">Settings</span></Link>
       <span className="text-faint text-[12px] hidden md:block truncate max-w-48">{me.data?.email}</span>
       <Button variant="ghost" size="sm" onClick={() => void logout()}><LogOut size={14} />Sign out</Button>
     </header>

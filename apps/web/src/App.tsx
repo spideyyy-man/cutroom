@@ -9,8 +9,9 @@ import { Dashboard } from './pages/Dashboard';
 import { NewProject } from './pages/NewProject';
 import { Workspace } from './pages/Workspace';
 import { InvitePage, TeamPage } from './pages/Team';
+import { SettingsPage } from './pages/Settings';
 
-export interface Me { id: string; email: string; brand: string }
+export interface Me { id: string; email: string; brand: string; isAdmin: boolean }
 
 export function useMe() {
   return useQuery({
@@ -69,6 +70,7 @@ export function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/new" element={<NewProject />} />
             <Route path="/team" element={<TeamPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
             <Route path="/invite/:token" element={<InvitePage />} />
             <Route path="/p/:projectId/*" element={<Workspace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
