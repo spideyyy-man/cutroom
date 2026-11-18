@@ -15,7 +15,11 @@ pg.types.setTypeParser(20, Number); // int8 -> number (sizes < 2^53)
 
 export async function openDb(databaseUrl: string, dataDir: string): Promise<Db> {
   if (databaseUrl) {
-    const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
+    // DATABASE_SSL=require verifies the server certificate; no-verify encrypts without verifying
+    // (needed for hosted Postgres whose CA isn't in Node's trust store, e.g. Supabase poolers).
+    const mode = process.env.DATABASE_SSL;
+    const ssl = mode === 'require' ? { rejectUnauthorized: true } : mode === 'no-verify' ? { rejectUnauthorized: false } : undefined;
+    const pool = new pg.Pool({ connectionString: databaseUrl.replace(/[?&]sslmode=[^&]*/g, ''), max: 10, ssl });
     const wrap = (q: { query: pg.Pool['query'] }): Db['query'] =>
       async (sql, params) => (await q.query(sql, params as unknown[])).rows;
     const db: Db = {
