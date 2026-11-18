@@ -79,6 +79,20 @@ export async function ffmpeg(cfg: Config, args: string[], opts: RunOpts = {}): P
   return r;
 }
 
+let majorVersion: Promise<number> | null = null;
+/** Installed ffmpeg major version (cached). Distro builds vary, e.g. Debian ships 5.x–7.x. */
+export function ffmpegMajor(cfg: Config): Promise<number> {
+  majorVersion ??= run(cfg.ffmpeg, ['-version'], { timeoutMs: 15_000 })
+    .then((r) => Number(/ffmpeg version n?(\d+)/.exec(r.stdout)?.[1] ?? 0))
+    .catch(() => 0);
+  return majorVersion;
+}
+
+/** Reads the filter graph from a file: `-/filter_complex` on ffmpeg 7+, `-filter_complex_script` before that. */
+export async function filterScriptArgs(cfg: Config, file: string): Promise<string[]> {
+  return (await ffmpegMajor(cfg)) >= 7 ? ['-/filter_complex', file] : ['-filter_complex_script', file];
+}
+
 export const tail = (s: string, n = 600) => s.trim().split('\n').slice(-6).join(' | ').slice(-n);
 
 // ---------- ffprobe ----------

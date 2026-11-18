@@ -45,8 +45,10 @@ function loadKey(dataDir: string): Buffer {
   const fromEnv = process.env.SETTINGS_KEY;
   if (fromEnv) {
     const k = Buffer.from(fromEnv, 'base64');
-    if (k.length !== 32) throw new Error('SETTINGS_KEY must be 32 bytes, base64-encoded');
-    return k;
+    if (k.length === 32) return k;
+    // Hosts generate secrets in their own format; any long random string is accepted and hashed to 32 bytes.
+    if (fromEnv.length < 32) throw new Error('SETTINGS_KEY must be at least 32 characters (or 32 bytes base64)');
+    return crypto.createHash('sha256').update(fromEnv).digest();
   }
   // shortcut: without SETTINGS_KEY a key file is created next to the data; set SETTINGS_KEY in production so a stolen DB backup can't be decrypted.
   const file = path.join(dataDir, 'settings.key');

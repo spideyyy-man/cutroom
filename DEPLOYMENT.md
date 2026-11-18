@@ -1,6 +1,6 @@
 # Deployment
 
-**Status: not deployed.** Choosing a host and providing credentials is the owner's decision; nothing has been published.
+**Status:** Render blueprint ready in the repo; the service is created when the owner applies it in the Render dashboard (needs their Render account).
 
 ## Requirements
 - Node 22+, ffmpeg/ffprobe 6+ (with libass + libx264) on API and worker hosts.
@@ -8,6 +8,15 @@
 - Storage: either a persistent disk shared by API and workers (`STORAGE=local`), or an S3-compatible bucket (`STORAGE=s3`) — then each host only needs scratch disk for its cache. Bucket must be private; the app hands out signed URLs.
 - With several API instances, route `/api/uploads/*` with sticky sessions (the per-upload chunk lock is in-process).
 - HTTPS termination in front of the API (cookies are `Secure` in production).
+
+## Render (configured: `render.yaml` + `Dockerfile`)
+1. Render Dashboard → **New → Blueprint** → connect GitHub and select `spideyyy-man/cutroom` → **Apply**.
+2. Render creates: web service `cutroom` (Docker, Starter, 20 GB disk at `/data`), Postgres `cutroom-db`, and a generated `SETTINGS_KEY`. First build takes ~5–10 min.
+3. Open the service URL → register: **the first account becomes the administrator** — do this immediately after deploy.
+4. Settings → AI providers: add OpenAI / Anthropic keys if wanted.
+- Pushing to `main` redeploys automatically. Rollback: Render → service → Deploys → pick an earlier deploy → Rollback.
+- Starter has 512 MB RAM; if 1080p exports fail with out-of-memory, change `plan` to `standard`.
+- A service with a disk runs a single instance (no horizontal scaling) — fine for the inline worker.
 
 ## Settings page vs environment
 API keys, local Whisper, vision model, product name and upload limits can be set by an administrator on **Settings** (the first account registered is the administrator). Values saved there override the environment variables below and apply without a restart, including in separate worker processes. Database, storage and worker topology stay environment-only.

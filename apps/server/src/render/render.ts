@@ -4,7 +4,7 @@ import path from 'node:path';
 import { clipEnd, frameSize, isAudioTrack, TimelineSchema, type ExportSettings, type Timeline } from '@cutroom/shared';
 import type { AssetRow, Ctx } from '../http';
 import { PermanentError, type Handler } from '../jobs';
-import { classify, detectQuality, ffmpeg, measureLoudness, probe } from '../media/ffmpeg';
+import { classify, detectQuality, ffmpeg, filterScriptArgs, measureLoudness, probe } from '../media/ffmpeg';
 import { buildRenderPlan, QUALITY, type RenderAsset } from './plan';
 import { exportKey } from '../storage';
 
@@ -60,7 +60,7 @@ export const renderHandler: Handler = async (jc) => {
     await jc.log(`Rendering ${plan.duration.toFixed(2)} s at ${width}x${height} ${fps} fps (${plan.inputs.filter((x) => x === '-i').length} inputs)`);
     await jc.db.query(`UPDATE exports SET status='rendering' WHERE id=$1`, [exportId]);
     // Run from the storage root so every path in the graph is a short relative key (no escaping).
-    await ffmpeg(jc.cfg, ['-protocol_whitelist', 'file', ...plan.inputs, '-/filter_complex', `${workRel}/graph.txt`, '-progress', 'pipe:1', '-nostats', ...plan.outputArgs], {
+    await ffmpeg(jc.cfg, ['-protocol_whitelist', 'file', ...plan.inputs, ...(await filterScriptArgs(jc.cfg, `${workRel}/graph.txt`)), '-progress', 'pipe:1', '-nostats', ...plan.outputArgs], {
       cwd: jc.storage.root, signal: jc.signal, timeoutMs: jc.job.timeout_ms,
       onLine: (l) => {
         const m = /^out_time_us=(\d+)/.exec(l);
